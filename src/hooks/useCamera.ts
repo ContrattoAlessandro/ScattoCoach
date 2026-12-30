@@ -13,6 +13,7 @@ export interface CapturedPhotoPayload {
   imageDataUrl: string;
   thumbnailDataUrl: string;
   analysisImageData: ImageData;
+  highResAnalysisImageData?: ImageData;
   width: number;
   height: number;
 }
@@ -226,7 +227,7 @@ export function useCamera(active: boolean) {
     const displayCanvas = document.createElement('canvas');
     displayCanvas.width = dispW;
     displayCanvas.height = dispH;
-    const displayCtx = displayCanvas.getContext('2d');
+    const displayCtx = displayCanvas.getContext('2d', { willReadFrequently: true });
     if (!displayCtx) return null;
 
     if (facing === 'user') {
@@ -235,6 +236,7 @@ export function useCamera(active: boolean) {
     }
     displayCtx.drawImage(video, 0, 0, dispW, dispH);
     const imageDataUrl = displayCanvas.toDataURL('image/jpeg', 0.86);
+    const highResAnalysisImageData = displayCtx.getImageData(0, 0, dispW, dispH);
 
     // 2. Thumbnail (320px wide)
     const thumbW = 320;
@@ -261,6 +263,7 @@ export function useCamera(active: boolean) {
       imageDataUrl,
       thumbnailDataUrl,
       analysisImageData,
+      highResAnalysisImageData,
       width: dispW,
       height: dispH,
     };

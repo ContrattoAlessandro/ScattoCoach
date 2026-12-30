@@ -46,8 +46,11 @@ describe('geminiAnalyzer', () => {
     );
   });
 
-  it('combines hybrid score weighting 70% AI aesthetic + 30% local technical', () => {
+  it('combines hybrid score weighting 70% AI aesthetic + 30% local technical and caps upward pull when AI is harsher', () => {
     expect(combineHybridScore(6.0, 9.0)).toBe(8.1);
-    expect(combineHybridScore(8.0, 5.0)).toBe(5.9);
+    expect(combineHybridScore(6.8, 6.0)).toBe(6.2);
+    // When AI is much lower than local (e.g. technically sharp but ugly/boring shot),
+    // local score must not pull final rating more than +0.5 above AI
+    expect(combineHybridScore(8.0, 5.0)).toBe(5.5);
   });
 });

@@ -109,6 +109,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
           mode,
           gyroTiltDegrees: tiltRef.current,
           stabilityScore: stability,
+          buffers,
         });
 
         const stabilized = stabilizerRef.current.update(raw, Date.now());

@@ -24,10 +24,11 @@ export async function processImageFile(file: File): Promise<CapturedPhotoPayload
     const displayCanvas = document.createElement('canvas');
     displayCanvas.width = dispW;
     displayCanvas.height = dispH;
-    const displayCtx = displayCanvas.getContext('2d');
+    const displayCtx = displayCanvas.getContext('2d', { willReadFrequently: true });
     if (!displayCtx) throw new Error('Canvas 2D non disponibile.');
     displayCtx.drawImage(img, 0, 0, dispW, dispH);
     const imageDataUrl = displayCanvas.toDataURL('image/jpeg', 0.86);
+    const highResAnalysisImageData = displayCtx.getImageData(0, 0, dispW, dispH);
 
     const thumbW = 320;
     const thumbH = Math.max(160, Math.round((dispH / dispW) * thumbW));
@@ -51,6 +52,7 @@ export async function processImageFile(file: File): Promise<CapturedPhotoPayload
       imageDataUrl,
       thumbnailDataUrl,
       analysisImageData,
+      highResAnalysisImageData,
       width: dispW,
       height: dispH,
     };
@@ -189,6 +191,7 @@ export function generateDemoShot(variant: 'flawed' | 'great'): CapturedPhotoPayl
   }
 
   const imageDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+  const highResAnalysisImageData = ctx.getImageData(0, 0, dispW, dispH);
 
   const thumbCanvas = document.createElement('canvas');
   thumbCanvas.width = 300;
@@ -207,6 +210,7 @@ export function generateDemoShot(variant: 'flawed' | 'great'): CapturedPhotoPayl
     imageDataUrl,
     thumbnailDataUrl,
     analysisImageData,
+    highResAnalysisImageData,
     width: dispW,
     height: dispH,
   };

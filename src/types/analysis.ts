@@ -36,6 +36,21 @@ export interface CoachingTip {
   howToFix: string;
 }
 
+export interface SubjectBox {
+  minX: number; // 0..1 normalized
+  maxX: number; // 0..1 normalized
+  minY: number; // 0..1 normalized
+  maxY: number; // 0..1 normalized
+}
+
+export interface LocalDiagnostics {
+  clutterLevel: 'low' | 'medium' | 'high';
+  subjectDetected: boolean;
+  noiseLevel: 'low' | 'medium' | 'high';
+  lightingQuality: string;
+  perspectiveSkewDegrees: number;
+}
+
 export interface LocalAnalysisResult {
   overallScore: number; // 0.0 - 10.0
   verdict: string;
@@ -43,12 +58,15 @@ export interface LocalAnalysisResult {
   metrics: Record<MetricKey, MetricResult>;
   histogram: number[]; // 32 normalized bins (0..1)
   focalPoint: { x: number; y: number }; // 0..1 normalized
+  subjectBox?: SubjectBox;
   tiltDegrees: number;
   tiltSource: 'gyro' | 'visual';
+  horizonVerified?: boolean;
   stabilityScore: number; // 0..1
   isSweetSpot: boolean;
   strengths: string[];
   tips: CoachingTip[];
+  diagnostics?: LocalDiagnostics;
 }
 
 export interface AiCategoryScore {

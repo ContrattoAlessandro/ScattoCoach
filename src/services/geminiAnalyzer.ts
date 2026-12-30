@@ -219,9 +219,14 @@ export function parseGeminiAiResponse(rawText: string, modelUsed: string): AiAna
 
 /**
  * Combines objective local technical score (30%) with AI aesthetic score (70%).
+ * When AI aesthetic judgment is significantly harsher than local technical metrics
+ * (e.g. sharp/clean shot of a mundane or visually poor subject), caps upward pull
+ * so local scores never inflate a genuinely weak photo.
  */
 export function combineHybridScore(localScore: number, aiScore: number): number {
-  return round1(clamp(aiScore * 0.7 + localScore * 0.3, 1, 10));
+  const weighted = aiScore * 0.7 + localScore * 0.3;
+  const adjusted = aiScore < localScore - 1.2 ? Math.min(weighted, aiScore + 0.5) : weighted;
+  return round1(clamp(adjusted, 1, 10));
 }
 
 function stripDataUrlPrefix(dataUrl: string): { mimeType: string; base64: string } {
@@ -247,15 +252,31 @@ export async function analyzePhotoWithGemini(params: {
 
   const model = params.model.trim() || DEFAULT_GEMINI_MODELS[0];
   const { mimeType, base64 } = stripDataUrlPrefix(params.imageDataUrl);
-  const { metrics, overallScore, tiltDegrees } = params.localAnalysis;
+  const { metrics, overallScore, tiltDegrees, horizonVerified, diagnostics } = params.localAnalysis;
+
+  const horizonNote =
+    horizonVerified === false
+      ? 'non rilevabile'
+      : `${metrics.horizon.score}/10 (inclinazione ~${tiltDegrees}°${
+          diagnostics && diagnostics.perspectiveSkewDegrees >= 3.8
+            ? `, verticali cadenti ~${diagnostics.perspectiveSkewDegrees}°`
+            : ''
+        })`;
+
+  const diagnosticSummary = diagnostics
+    ? `- Diagnostica CV: sfondo=${diagnostics.clutterLevel}, soggettoIsolato=${
+        diagnostics.subjectDetected ? 'si' : 'no'
+      }, rumore=${diagnostics.noiseLevel}, luce=${diagnostics.lightingQuality}`
+    : '';
 
   const prompt = [
     'Sei un fotografo professionista e coach di fotografia mobile amichevole, diretto e concreto.',
     'Analizza questa fotografia e rispondi ESCLUSIVAMENTE in italiano seguendo lo schema JSON richiesto.',
     `Contesto modalità scelta dall'utente: ${MODE_PROMPT_CONTEXT[params.mode]}.`,
-    `Dati tecnici misurati sul dispositivo (usali come riferimento oggettivo ma valuta soprattutto l'estetica reale):`,
-    `- Voto tecnico locale: ${overallScore}/10`,
-    `- Composizione: ${metrics.composition.score}/10 | Luce: ${metrics.exposure.score}/10 | Nitidezza: ${metrics.sharpness.score}/10 | Colori: ${metrics.color.score}/10 | Orizzonte: ${metrics.horizon.score}/10 (inclinazione ~${tiltDegrees}°)`,
+    `Stima tecnica preliminare sul dispositivo (usala come supporto oggettivo ma giudica in piena autonomia soprattutto composizione reale, soggetto, sfondo ed estetica):`,
+    `- Stima tecnica locale: ${overallScore}/10`,
+    `- Composizione: ${metrics.composition.score}/10 | Luce: ${metrics.exposure.score}/10 | Nitidezza: ${metrics.sharpness.score}/10 | Colori: ${metrics.color.score}/10 | Orizzonte: ${horizonNote}`,
+    ...(diagnosticSummary ? [diagnosticSummary] : []),
     'Sii onesto nel voto (usa tutta la scala 1-10: una foto mediocre o distratta merita 4-6, una buona 7-8, un vero capolavoro 9+).',
     'Spiega chiaramente PERCHÉ eventuali elementi non funzionano (es. sfondo caotico, soggetto tagliato, luce dura, angolazione banale) e dai istruzioni fisiche concrete su COSA FARE per migliorare subito il prossimo scatto (es. "Fai due passi a sinistra", "Abbassati all’altezza del soggetto", "Sposta quel bicchiere sullo sfondo").',
   ].join('\n');

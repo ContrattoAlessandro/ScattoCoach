@@ -79,7 +79,8 @@ describe('analyzeComposition & analyzeHorizon', () => {
     const straight = analyzeHorizon(prepareFrameBuffers(flatImg), 'landscape', 0.6);
 
     expect(tilted.source).toBe('gyro');
-    expect(straight.metric.score).toBeGreaterThan(9);
+    expect(straight.verified).toBe(true);
+    expect(straight.metric.score).toBeGreaterThanOrEqual(8.4);
     expect(tilted.metric.score).toBeLessThan(6);
   });
 

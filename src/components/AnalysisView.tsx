@@ -215,6 +215,18 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
                     className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white/80 ring-2 ring-black/50"
                   />
                 ))}
+                {/* Detected Subject Bounding Box */}
+                {localAnalysis.subjectBox ? (
+                  <div
+                    style={{
+                      left: `${localAnalysis.subjectBox.minX * 100}%`,
+                      top: `${localAnalysis.subjectBox.minY * 100}%`,
+                      width: `${Math.max(4, (localAnalysis.subjectBox.maxX - localAnalysis.subjectBox.minX) * 100)}%`,
+                      height: `${Math.max(4, (localAnalysis.subjectBox.maxY - localAnalysis.subjectBox.minY) * 100)}%`,
+                    }}
+                    className="absolute rounded-xl border border-dashed border-emerald-400/70 bg-emerald-400/5"
+                  />
+                ) : null}
                 {/* Detected Focal Point */}
                 <div
                   style={{
@@ -260,10 +272,14 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
           {/* Overlay Switcher Tabs */}
           <div className="flex items-center justify-between border-t border-white/10 px-3 py-2">
             <span className="text-[11px] text-zinc-400">
-              {shot.width}×{shot.height}px · Orizzonte{' '}
-              {Math.abs(localAnalysis.tiltDegrees) < 1.5
-                ? 'dritto'
-                : `${localAnalysis.tiltDegrees > 0 ? '+' : ''}${Math.round(localAnalysis.tiltDegrees)}°`}
+              {shot.width}×{shot.height}px ·{' '}
+              {localAnalysis.horizonVerified === false
+                ? 'Orizzonte N.D.'
+                : `Orizzonte ${
+                    Math.abs(localAnalysis.tiltDegrees) < 1.5
+                      ? 'dritto'
+                      : `${localAnalysis.tiltDegrees > 0 ? '+' : ''}${Math.round(localAnalysis.tiltDegrees)}°`
+                  }`}
             </span>
             <div className="flex items-center gap-1 rounded-xl bg-zinc-950/70 p-1">
               {(
@@ -466,11 +482,69 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
           <h2 className="mb-3 text-sm font-bold uppercase tracking-wider text-zinc-200">
             Pagella Tecnica
           </h2>
+
+          {localAnalysis.diagnostics ? (
+            <div className="mb-4 flex flex-wrap gap-1.5 text-[11px]">
+              <span
+                className={`rounded-lg border px-2 py-0.5 font-medium ${
+                  localAnalysis.diagnostics.clutterLevel === 'high'
+                    ? 'border-rose-500/35 bg-rose-500/15 text-rose-200'
+                    : localAnalysis.diagnostics.clutterLevel === 'medium'
+                      ? 'border-amber-500/35 bg-amber-500/15 text-amber-200'
+                      : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                }`}
+              >
+                Sfondo:{' '}
+                {localAnalysis.diagnostics.clutterLevel === 'high'
+                  ? 'Caotico'
+                  : localAnalysis.diagnostics.clutterLevel === 'medium'
+                    ? 'Affollato'
+                    : 'Pulito'}
+              </span>
+              <span
+                className={`rounded-lg border px-2 py-0.5 font-medium ${
+                  localAnalysis.diagnostics.subjectDetected
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                    : 'border-amber-500/35 bg-amber-500/15 text-amber-200'
+                }`}
+              >
+                Soggetto: {localAnalysis.diagnostics.subjectDetected ? 'Isolato' : 'Poco chiaro'}
+              </span>
+              <span
+                className={`rounded-lg border px-2 py-0.5 font-medium ${
+                  localAnalysis.diagnostics.noiseLevel === 'high'
+                    ? 'border-rose-500/35 bg-rose-500/15 text-rose-200'
+                    : localAnalysis.diagnostics.noiseLevel === 'medium'
+                      ? 'border-amber-500/35 bg-amber-500/15 text-amber-200'
+                      : 'border-white/10 bg-white/5 text-zinc-300'
+                }`}
+              >
+                Rumore:{' '}
+                {localAnalysis.diagnostics.noiseLevel === 'high'
+                  ? 'Alto'
+                  : localAnalysis.diagnostics.noiseLevel === 'medium'
+                    ? 'Medio'
+                    : 'Basso'}
+              </span>
+              <span className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 font-medium text-zinc-300">
+                Luce: {localAnalysis.diagnostics.lightingQuality}
+              </span>
+              {localAnalysis.diagnostics.perspectiveSkewDegrees >= 3.8 ? (
+                <span className="rounded-lg border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 font-medium text-amber-200">
+                  Prospettiva: ~{Math.round(localAnalysis.diagnostics.perspectiveSkewDegrees)}°
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="space-y-3.5">
             {METRIC_KEYS.map((key) => {
               const m = localAnalysis.metrics[key];
-              const barColor =
-                m.status === 'good'
+              const isUnverifiedHorizon =
+                key === 'horizon' && localAnalysis.horizonVerified === false;
+              const barColor = isUnverifiedHorizon
+                ? 'bg-zinc-500'
+                : m.status === 'good'
                   ? 'bg-emerald-400'
                   : m.status === 'warn'
                     ? 'bg-amber-400'
@@ -481,13 +555,13 @@ export const AnalysisView: React.FC<AnalysisViewProps> = ({
                   <div className="flex items-baseline justify-between">
                     <span className="text-xs font-semibold text-white">{m.label}</span>
                     <span className="text-xs font-bold tabular-nums text-zinc-100">
-                      {m.score.toFixed(1)} / 10
+                      {isUnverifiedHorizon ? 'N.D.' : `${m.score.toFixed(1)} / 10`}
                     </span>
                   </div>
                   <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/10">
                     <div
                       className={`h-full rounded-full ${barColor}`}
-                      style={{ width: `${m.score * 10}%` }}
+                      style={{ width: `${isUnverifiedHorizon ? 50 : m.score * 10}%` }}
                     />
                   </div>
                   <p className="mt-1 text-[11px] text-zinc-400">{m.summary}</p>

@@ -99,6 +99,7 @@ export const App: React.FC = () => {
         mode,
         gyroTiltDegrees: tiltDegrees,
         stabilityScore: 1,
+        highResImageData: payload.highResAnalysisImageData,
       });
 
       const newShot: AnalyzedShot = {

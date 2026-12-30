@@ -139,15 +139,21 @@ export class LiveCoachStabilizer {
       }
     }
 
+    const minCoreMetric = Math.min(
+      metrics.composition.score,
+      metrics.exposure.score,
+      metrics.sharpness.score,
+    );
     const isSweetSpot =
-      overallScore >= 7.7 &&
-      raw.stabilityScore >= 0.72 &&
+      overallScore >= 7.6 &&
+      minCoreMetric >= 6.8 &&
+      raw.stabilityScore >= 0.75 &&
       (!this.activeTip || this.activeTip.priority === 'low');
 
     const readyMessage = isSweetSpot
-      ? overallScore >= 8.5
-        ? 'Inquadratura perfetta — Scatta ora!'
-        : 'Ottima inquadratura — Scatta!'
+      ? overallScore >= 8.2
+        ? 'Tecnica ottima — Scatta!'
+        : 'Buona inquadratura — Scatta!'
       : null;
 
     return {
