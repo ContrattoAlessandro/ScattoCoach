@@ -1,0 +1,27 @@
+{
+  "judge": {
+    "file": "judge.onnx",
+    "bytes": 23170514,
+    "version": "bce7b29c0694"
+  },
+  "positions": {
+    "file": "positions.bin",
+    "bytes": 1052160,
+    "version": "6ed7b045192d"
+  },
+  "scene": {
+    "file": "scene.onnx",
+    "bytes": 9263162,
+    "version": "3b2278aae0ab"
+  },
+  "faces": {
+    "file": "faces.onnx",
+    "bytes": 229738,
+    "version": "ebafce4e3c11"
+  },
+  "depth": {
+    "file": "depth.onnx",
+    "bytes": 19126267,
+    "version": "eca72971aea6"
+  }
+}

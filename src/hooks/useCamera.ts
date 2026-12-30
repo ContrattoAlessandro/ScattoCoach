@@ -1,285 +1,203 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Point } from '../ai/faces';
+import { photoCrop, sameOrientation, visibleCrop, type Crop } from '../camera/framing';
+import { openSimulatedStream, simulatedSource } from '../camera/simulated';
 
 export type CameraFacing = 'environment' | 'user';
 export type CameraStatus = 'idle' | 'requesting' | 'ready' | 'error';
 
 export interface CameraErrorInfo {
-  code: 'insecure-context' | 'permission-denied' | 'not-found' | 'unsupported' | 'unknown';
   title: string;
   message: string;
 }
 
-export interface CapturedPhotoPayload {
-  imageDataUrl: string;
-  thumbnailDataUrl: string;
-  analysisImageData: ImageData;
-  highResAnalysisImageData?: ImageData;
-  width: number;
-  height: number;
+/** Fotogramma o foto a piena risoluzione, con la zona che si vedeva nel mirino. */
+export interface Captured {
+  source: ImageBitmap;
+  crop: Crop;
 }
+
+/** Funzioni non ancora presenti nei tipi standard del DOM. */
+interface PhotoCapabilitiesLike {
+  imageWidth?: { max: number };
+  imageHeight?: { max: number };
+  fillLightMode?: string[];
+}
+interface ImageCaptureLike {
+  takePhoto(settings?: { imageWidth?: number; imageHeight?: number; fillLightMode?: string }): Promise<Blob>;
+  getPhotoCapabilities(): Promise<PhotoCapabilitiesLike>;
+}
+type ImageCaptureConstructor = new (track: MediaStreamTrack) => ImageCaptureLike;
+type ExtraCapabilities = MediaTrackCapabilities & { torch?: boolean; focusMode?: string[]; exposureMode?: string[] };
+
+const PHOTO_TIMEOUT = 3500;
+/** Circa 12 megapixel: oltre, molti telefoni esauriscono la memoria del browser. */
+const PHOTO_LIMIT = { width: 4096, height: 3072 };
+
+function explain(error: unknown): CameraErrorInfo {
+  const name = error instanceof DOMException ? error.name : '';
+  if (name === 'NotAllowedError') {
+    return {
+      title: 'Permesso fotocamera negato',
+      message: 'Tocca il lucchetto accanto all’indirizzo, consenti la fotocamera e poi premi Riprova.',
+    };
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+    return { title: 'Nessuna fotocamera trovata', message: 'Su questo dispositivo puoi comunque valutare e migliorare le foto della galleria.' };
+  }
+  return { title: 'Fotocamera non disponibile', message: 'Forse la sta usando un’altra app: chiudila e premi Riprova.' };
+}
+
+const timeout = <T,>(work: Promise<T>, ms: number): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Tempo scaduto')), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 
 export function useCamera(active: boolean) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
-
+  const attempt = useRef(0);
   const [facing, setFacing] = useState<CameraFacing>('environment');
   const [status, setStatus] = useState<CameraStatus>('idle');
   const [error, setError] = useState<CameraErrorInfo | null>(null);
-  const [torchSupported, setTorchSupported] = useState(false);
-  const [torchEnabled, setTorchEnabled] = useState(false);
+  const [torch, setTorch] = useState<{ supported: boolean; on: boolean }>({ supported: false, on: false });
 
-  const stopStream = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setTorchEnabled(false);
-    setTorchSupported(false);
+  const stop = useCallback(() => {
+    attempt.current++;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
+    setTorch({ supported: false, on: false });
   }, []);
 
-  const startCamera = useCallback(
-    async (targetFacing: CameraFacing) => {
-      stopStream();
+  const start = useCallback(
+    async (target: CameraFacing) => {
+      stop();
+      const mine = attempt.current;
       setError(null);
       setStatus('requesting');
-
-      if (typeof window !== 'undefined' && !window.isSecureContext) {
+      const simulated = simulatedSource();
+      if (!simulated && !navigator.mediaDevices?.getUserMedia) {
         setStatus('error');
-        setError({
-          code: 'insecure-context',
-          title: 'Serve una connessione HTTPS',
-          message:
-            'Su telefono i browser bloccano la fotocamera in HTTP. Avvia con "npm run dev:mobile" (HTTPS) oppure carica una foto dalla galleria.',
-        });
+        setError(
+          window.isSecureContext
+            ? { title: 'Fotocamera non supportata', message: 'Questo browser non dà accesso alla fotocamera. Puoi comunque usare le foto della galleria.' }
+            : { title: 'Serve una connessione HTTPS', message: 'Dal telefono apri l’app con l’indirizzo https:// mostrato da "npm run dev:mobile".' },
+        );
         return;
       }
-
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setStatus('error');
-        setError({
-          code: 'unsupported',
-          title: 'Fotocamera non supportata',
-          message:
-            'Questo browser non espone l’API fotocamera. Puoi comunque caricare qualsiasi foto dalla galleria per valutarla.',
-        });
-        return;
-      }
-
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: {
-            facingMode: { ideal: targetFacing },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-          },
-        });
-
+        const stream = simulated
+          ? await openSimulatedStream(simulated)
+          : await navigator.mediaDevices.getUserMedia({
+              audio: false,
+              // 4:3 come il sensore: il mirino mostra tutto il campo della fotocamera.
+              video: { facingMode: { ideal: target }, width: { ideal: 1920 }, height: { ideal: 1440 }, aspectRatio: { ideal: 4 / 3 } },
+            });
+        if (mine !== attempt.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         streamRef.current = stream;
-
-        const videoTrack = stream.getVideoTracks()[0];
-        if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
-          const caps = videoTrack.getCapabilities() as MediaTrackCapabilities & {
-            torch?: boolean;
-          };
-          setTorchSupported(Boolean(caps.torch));
-        } else {
-          setTorchSupported(false);
+        const track = stream.getVideoTracks()[0];
+        const capabilities = (track.getCapabilities?.() ?? {}) as ExtraCapabilities;
+        setTorch({ supported: Boolean(capabilities.torch), on: false });
+        const video = videoRef.current;
+        if (video) {
+          video.srcObject = stream;
+          await video.play().catch(() => undefined);
         }
-
-        const videoEl = videoRef.current;
-        if (videoEl) {
-          videoEl.srcObject = stream;
-          await videoEl.play().catch(() => {
-            // Safari sometimes requires a brief wait before play resolves
-          });
-        }
-
-        setStatus('ready');
-      } catch (err) {
-        const domErr = err as DOMException | undefined;
-        const name = domErr?.name ?? '';
+        if (mine === attempt.current) setStatus('ready');
+      } catch (problem) {
+        if (mine !== attempt.current) return;
         setStatus('error');
-
-        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
-          setError({
-            code: 'permission-denied',
-            title: 'Permesso fotocamera negato',
-            message:
-              'Consenti l’accesso alla fotocamera nelle impostazioni del browser e premi Riprova, oppure carica una foto dalla galleria.',
-          });
-        } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
-          setError({
-            code: 'not-found',
-            title: 'Nessuna fotocamera rilevata',
-            message:
-              'Non è stata trovata una fotocamera attiva su questo dispositivo. Puoi provare subito l’app caricando una foto o usando una foto demo.',
-          });
-        } else {
-          setError({
-            code: 'unknown',
-            title: 'Fotocamera non disponibile',
-            message:
-              'Impossibile avviare il flusso video (potrebbe essere in uso da un’altra app). Puoi riprovare o caricare una foto.',
-          });
-        }
+        setError(explain(problem));
       }
     },
-    [stopStream],
+    [stop],
   );
 
   useEffect(() => {
-    if (!active) {
-      stopStream();
-      setStatus('idle');
-      return;
-    }
-
-    void startCamera(facing);
-
-    const handleVisibility = () => {
-      if (document.hidden) {
-        stopStream();
-      } else if (active) {
-        void startCamera(facing);
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibility);
+    if (!active) return;
+    void start(facing);
+    // In background la fotocamera va liberata per le altre app.
+    const onVisibility = () => (document.hidden ? stop() : void start(facing));
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      document.removeEventListener('visibilitychange', handleVisibility);
-      stopStream();
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+      setStatus('idle');
     };
-  }, [active, facing, startCamera, stopStream]);
-
-  const switchCamera = useCallback(() => {
-    setFacing((prev) => (prev === 'environment' ? 'user' : 'environment'));
-  }, []);
-
-  const restartCamera = useCallback(() => {
-    void startCamera(facing);
-  }, [facing, startCamera]);
+  }, [active, facing, start, stop]);
 
   const toggleTorch = useCallback(async () => {
     const track = streamRef.current?.getVideoTracks()[0];
-    if (!track || !torchSupported) return;
-    const next = !torchEnabled;
+    if (!track) return;
+    const on = !torch.on;
     try {
-      await track.applyConstraints({
-        advanced: [{ torch: next } as MediaTrackConstraintSet],
-      });
-      setTorchEnabled(next);
+      await track.applyConstraints({ advanced: [{ torch: on } as MediaTrackConstraintSet] });
+      setTorch({ supported: true, on });
     } catch {
-      setTorchSupported(false);
+      setTorch({ supported: false, on: false });
     }
-  }, [torchEnabled, torchSupported]);
+  }, [torch.on]);
 
-  /**
-   * Grabs a downsampled frame (240px wide) for ultra-fast live analysis (< 5 ms).
-   */
-  const grabLiveFrame = useCallback((): ImageData | null => {
-    const video = videoRef.current;
-    if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
-      return null;
-    }
-
-    const targetW = 240;
-    const targetH = Math.max(120, Math.round((video.videoHeight / video.videoWidth) * targetW));
-
-    if (!liveCanvasRef.current) {
-      liveCanvasRef.current = document.createElement('canvas');
-    }
-    const canvas = liveCanvasRef.current;
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW;
-      canvas.height = targetH;
-    }
-
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return null;
-
-    ctx.drawImage(video, 0, 0, targetW, targetH);
-    return ctx.getImageData(0, 0, targetW, targetH);
+  /** Mette a fuoco ed espone sul punto toccato (0..1 nel video), dove il telefono lo permette. */
+  const focusAt = useCallback(async (point: Point) => {
+    const track = streamRef.current?.getVideoTracks()[0];
+    const capabilities = (track?.getCapabilities?.() ?? {}) as ExtraCapabilities;
+    const advanced: Record<string, unknown> = {};
+    const pick = (modes: string[] | undefined) => ['single-shot', 'continuous'].find((mode) => modes?.includes(mode));
+    const focusMode = pick(capabilities.focusMode);
+    const exposureMode = pick(capabilities.exposureMode);
+    if (!track || (!focusMode && !exposureMode)) return;
+    advanced.pointsOfInterest = [point];
+    if (focusMode) advanced.focusMode = focusMode;
+    if (exposureMode) advanced.exposureMode = exposureMode;
+    await track.applyConstraints({ advanced: [advanced as MediaTrackConstraintSet] }).catch(() => undefined);
   }, []);
 
-  /**
-   * Captures a high-quality JPEG photo, thumbnail, and 480px analysis ImageData from the video stream.
-   */
-  const capturePhoto = useCallback((): CapturedPhotoPayload | null => {
+  /** Foto alla massima risoluzione utile; se il telefono non collabora, il fotogramma del video. */
+  const capture = useCallback(async (aspect: number): Promise<Captured> => {
     const video = videoRef.current;
-    if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
-      return null;
+    const track = streamRef.current?.getVideoTracks()[0];
+    if (!video || !track || video.videoWidth === 0) throw new Error('La fotocamera non è pronta');
+    const seen = { width: video.videoWidth, height: video.videoHeight };
+    const frame = createImageBitmap(video);
+    // L'anteprima si ferma sul fotogramma scelto: conferma lo scatto prima ancora della foto.
+    video.pause();
+    const Capture = (window as { ImageCapture?: ImageCaptureConstructor }).ImageCapture;
+    if (Capture && !simulatedSource()) {
+      try {
+        const camera = new Capture(track);
+        const limits = await timeout(camera.getPhotoCapabilities(), 800).catch((): PhotoCapabilitiesLike => ({}));
+        const blob = await timeout(
+          camera.takePhoto({
+            ...(limits.imageWidth?.max ? { imageWidth: Math.min(PHOTO_LIMIT.width, limits.imageWidth.max) } : {}),
+            ...(limits.imageHeight?.max ? { imageHeight: Math.min(PHOTO_LIMIT.height, limits.imageHeight.max) } : {}),
+            ...(limits.fillLightMode?.includes('off') ? { fillLightMode: 'off' } : {}),
+          }),
+          PHOTO_TIMEOUT,
+        );
+        const photo = await createImageBitmap(blob);
+        if (sameOrientation(photo, seen) && photo.width * photo.height > seen.width * seen.height) {
+          (await frame).close();
+          return { source: photo, crop: photoCrop(photo, seen, aspect) };
+        }
+        photo.close();
+      } catch {
+        // si usa il fotogramma del video
+      }
     }
+    return { source: await frame, crop: visibleCrop(seen, aspect) };
+  }, []);
 
-    const srcW = video.videoWidth;
-    const srcH = video.videoHeight;
-
-    // 1. Full/display JPEG (capped at 1280px max side for fast mobile storage + Gemini Vision upload)
-    const maxDisplaySide = 1280;
-    const displayScale = Math.min(1, maxDisplaySide / Math.max(srcW, srcH));
-    const dispW = Math.round(srcW * displayScale);
-    const dispH = Math.round(srcH * displayScale);
-
-    const displayCanvas = document.createElement('canvas');
-    displayCanvas.width = dispW;
-    displayCanvas.height = dispH;
-    const displayCtx = displayCanvas.getContext('2d', { willReadFrequently: true });
-    if (!displayCtx) return null;
-
-    if (facing === 'user') {
-      displayCtx.translate(dispW, 0);
-      displayCtx.scale(-1, 1);
-    }
-    displayCtx.drawImage(video, 0, 0, dispW, dispH);
-    const imageDataUrl = displayCanvas.toDataURL('image/jpeg', 0.86);
-    const highResAnalysisImageData = displayCtx.getImageData(0, 0, dispW, dispH);
-
-    // 2. Thumbnail (320px wide)
-    const thumbW = 320;
-    const thumbH = Math.max(180, Math.round((dispH / dispW) * thumbW));
-    const thumbCanvas = document.createElement('canvas');
-    thumbCanvas.width = thumbW;
-    thumbCanvas.height = thumbH;
-    const thumbCtx = thumbCanvas.getContext('2d');
-    thumbCtx?.drawImage(displayCanvas, 0, 0, thumbW, thumbH);
-    const thumbnailDataUrl = thumbCanvas.toDataURL('image/jpeg', 0.72);
-
-    // 3. Analysis buffer (420px wide for detailed shot metrics)
-    const anW = 420;
-    const anH = Math.max(200, Math.round((dispH / dispW) * anW));
-    const anCanvas = document.createElement('canvas');
-    anCanvas.width = anW;
-    anCanvas.height = anH;
-    const anCtx = anCanvas.getContext('2d', { willReadFrequently: true });
-    if (!anCtx) return null;
-    anCtx.drawImage(displayCanvas, 0, 0, anW, anH);
-    const analysisImageData = anCtx.getImageData(0, 0, anW, anH);
-
-    return {
-      imageDataUrl,
-      thumbnailDataUrl,
-      analysisImageData,
-      highResAnalysisImageData,
-      width: dispW,
-      height: dispH,
-    };
-  }, [facing]);
+  const resume = useCallback(() => void videoRef.current?.play().catch(() => undefined), []);
 
   return {
-    videoRef,
-    facing,
-    status,
-    error,
-    torchSupported,
-    torchEnabled,
-    switchCamera,
-    restartCamera,
-    toggleTorch,
-    grabLiveFrame,
-    capturePhoto,
+    videoRef, facing, status, error, torch, capture, resume, focusAt, toggleTorch,
+    switchCamera: useCallback(() => setFacing((now) => (now === 'environment' ? 'user' : 'environment')), []),
+    restart: useCallback(() => void start(facing), [facing, start]),
   };
 }

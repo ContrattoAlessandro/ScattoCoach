@@ -1,19 +1,13 @@
-import React, { useState } from 'react';
-import {
-  CheckCircle2,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  Loader2,
-  Smartphone,
-  Sparkles,
-  X,
-} from 'lucide-react';
-import {
-  DEFAULT_GEMINI_MODELS,
-  listAvailableGeminiModels,
-} from '../services/geminiAnalyzer';
-import type { AppSettings } from '../types/analysis';
+import { ExternalLink, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { engineClient } from '../ai/client';
+import type { Diagnostics } from '../ai/protocol';
+import { useEngine } from '../hooks/useEngine';
+import { DEFAULT_GEMINI_MODELS, listAvailableGeminiModels } from '../services/geminiAnalyzer';
+import type { AppSettings } from '../types/settings';
+import { Switch } from './EditView';
+import { EngineCard } from './EngineCard';
+import { Sheet } from './Sheet';
 
 interface SettingsModalProps {
   settings: AppSettings;
@@ -21,240 +15,152 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-export const SettingsModal: React.FC<SettingsModalProps> = ({
-  settings,
-  onUpdate,
-  onClose,
-}) => {
-  const [showKey, setShowKey] = useState(false);
-  const [models, setModels] = useState<string[]>(() => {
-    const base = [...DEFAULT_GEMINI_MODELS];
-    if (settings.geminiModel && !base.includes(settings.geminiModel)) {
-      base.unshift(settings.geminiModel);
-    }
-    return base;
-  });
-  const [testingKey, setTestingKey] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+type Toggle = { [K in keyof AppSettings]: AppSettings[K] extends boolean ? K : never }[keyof AppSettings];
 
-  const handleVerifyKey = async () => {
-    setTestingKey(true);
-    setTestResult(null);
+export function SettingsModal({ settings, onUpdate, onClose }: SettingsModalProps) {
+  const row = (key: Toggle, title: string, detail: string) => (
+    <Row title={title} detail={detail}>
+      <Switch checked={settings[key]} onChange={(value) => onUpdate({ ...settings, [key]: value })} label={title} />
+    </Row>
+  );
+  return (
+    <Sheet title="Impostazioni" onClose={onClose} tall>
+      <div className="space-y-9">
+        <section className="divide-y divide-line">
+          {row('liveCoachingEnabled', 'Voto e consigli dal vivo', 'Spento, l’app valuta solo dopo lo scatto e consuma meno batteria.')}
+          {row('showGhost', 'Taglio suggerito', 'Quando sei fermo, segna in giallo un’inquadratura più forte dentro la tua.')}
+          {row('showGrid', 'Griglia dei terzi', 'Due linee verticali e due orizzontali sul mirino.')}
+          {row('showLevel', 'Livella', 'Compare solo quando la scena pende.')}
+          {row('hapticFeedback', 'Vibrazione', 'Un colpetto quando l’inquadratura è forte.')}
+        </section>
+        <Gemini settings={settings} onUpdate={onUpdate} toggle={row('autoRunAiOnCapture', 'Chiedilo a ogni scatto', 'Invia ogni foto a Google appena scattata.')} />
+        <EngineSection compatibility={row('compatibility', 'Modalità compatibile', 'Usa solo il processore: più lenta, utile se i voti sembrano casuali o l’app si blocca. Vale dal prossimo avvio e scarica altri 15 MB.')} />
+        <section>
+          <h3 className="text-lg font-semibold">Installa l’app</h3>
+          <p className="mt-1 text-sm text-soft">
+            In Chrome apri il menu con i tre puntini e scegli «Aggiungi a schermata Home»: si apre a tutto schermo e funziona senza rete. Su iPhone usa Condividi, poi «Aggiungi alla schermata Home».
+          </p>
+        </section>
+      </div>
+    </Sheet>
+  );
+}
+
+function Row({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-5 py-3.5">
+      <div>
+        <p className="font-medium">{title}</p>
+        <p className="text-sm text-soft">{detail}</p>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Gemini({ settings, onUpdate, toggle }: { settings: AppSettings; onUpdate: (next: AppSettings) => void; toggle: ReactNode }) {
+  const [visible, setVisible] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [answer, setAnswer] = useState<{ ok: boolean; text: string } | null>(null);
+  const [models, setModels] = useState(DEFAULT_GEMINI_MODELS);
+  const options = models.includes(settings.geminiModel) ? models : [settings.geminiModel, ...models];
+
+  const check = async () => {
+    setChecking(true);
+    setAnswer(null);
     try {
-      const available = await listAvailableGeminiModels(settings.geminiApiKey);
-      setModels(available);
-      if (available.length > 0 && !available.includes(settings.geminiModel)) {
-        onUpdate({ ...settings, geminiModel: available[0] });
+      const found = await listAvailableGeminiModels(settings.geminiApiKey);
+      if (found.length) {
+        setModels(found);
+        if (!found.includes(settings.geminiModel)) onUpdate({ ...settings, geminiModel: found[0] });
       }
-      setTestResult({
-        ok: true,
-        message: `Connessione riuscita! Trovati ${available.length} modelli Gemini compatibili.`,
-      });
-    } catch (err) {
-      setTestResult({
-        ok: false,
-        message: err instanceof Error ? err.message : 'Verifica fallita.',
-      });
+      setAnswer(found.length ? { ok: true, text: 'La chiave funziona.' } : { ok: false, text: 'La chiave funziona, ma non vede modelli adatti.' });
+    } catch (error) {
+      setAnswer({ ok: false, text: error instanceof Error ? error.message : 'Verifica non riuscita.' });
     } finally {
-      setTestingKey(false);
+      setChecking(false);
     }
   };
 
-  const ToggleRow: React.FC<{
-    label: string;
-    description: string;
-    checked: boolean;
-    onChange: (value: boolean) => void;
-  }> = ({ label, description, checked, onChange }) => (
-    <label className="flex cursor-pointer items-center justify-between gap-3 py-2.5">
-      <div>
-        <div className="text-xs font-semibold text-white">{label}</div>
-        <div className="text-[11px] text-zinc-400">{description}</div>
-      </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        onClick={() => onChange(!checked)}
-        className={`relative h-6 w-11 shrink-0 rounded-full transition ${
-          checked ? 'bg-emerald-500' : 'bg-zinc-700'
-        }`}
-      >
-        <span
-          className={`absolute left-0 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
-            checked ? 'translate-x-[22px]' : 'translate-x-0.5'
-          }`}
-        />
-      </button>
-    </label>
-  );
-
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="flex max-h-[90dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-white/15 bg-zinc-950 sm:rounded-3xl">
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-          <h2 className="text-base font-bold text-white">Impostazioni</h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full bg-white/10 p-2 text-zinc-200 hover:bg-white/20"
-            aria-label="Chiudi impostazioni"
-          >
-            <X className="h-4.5 w-4.5" />
+    <section>
+      <h3 className="text-lg font-semibold">Secondo parere di Gemini</h3>
+      <p className="mt-1 text-sm text-soft">
+        Facoltativo. La chiave resta su questo telefono; la foto viene inviata a Google solo quando chiedi il parere. Con le chiavi gratuite Google può usare le foto per migliorare i suoi prodotti.
+      </p>
+      <label htmlFor="gemini-key" className="mt-4 flex items-baseline justify-between text-sm font-medium">
+        Chiave API
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="flex items-center gap-1 font-normal text-soft underline">
+          Creane una <ExternalLink className="h-3.5 w-3.5" />
+        </a>
+      </label>
+      <div className="mt-1.5 flex gap-2">
+        <div className="relative min-w-0 flex-1">
+          <input
+            id="gemini-key" type={visible ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={settings.geminiApiKey}
+            onChange={(event) => onUpdate({ ...settings, geminiApiKey: event.target.value })}
+            className="h-12 w-full rounded-lg border border-line bg-raised px-3.5 pr-12"
+          />
+          <button type="button" onClick={() => setVisible((now) => !now)} aria-label={visible ? 'Nascondi la chiave' : 'Mostra la chiave'} className="absolute right-0 top-0 p-3.5 text-soft">
+            {visible ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
           </button>
         </div>
-
-        {/* Body */}
-        <div className="overflow-y-auto p-5 space-y-6">
-          {/* Gemini AI Section */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-emerald-400" />
-                <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-200">
-                  Gemini Vision AI (Opzionale)
-                </h3>
-              </div>
-              <a
-                href="https://aistudio.google.com/apikey"
-                target="_blank"
-                rel="noreferrer"
-                className="flex items-center gap-1 text-[11px] font-medium text-emerald-400 hover:underline"
-              >
-                Ottieni chiave
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            </div>
-
-            <p className="text-[11px] leading-relaxed text-zinc-400">
-              L’analisi tecnica in tempo reale funziona sempre offline. Aggiungendo una chiave
-              Gemini API sblocchi la critica estetica avanzata (soggetto, sfondo, storytelling). La
-              chiave resta salvata solo nel tuo dispositivo.
-            </p>
-
-            {/* API Key Input */}
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-zinc-300" htmlFor="gemini-key">
-                Gemini API Key
-              </label>
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <input
-                    id="gemini-key"
-                    type={showKey ? 'text' : 'password'}
-                    value={settings.geminiApiKey}
-                    onChange={(e) => onUpdate({ ...settings, geminiApiKey: e.target.value })}
-                    placeholder="AIzaSy..."
-                    autoComplete="off"
-                    className="w-full rounded-xl border border-white/15 bg-zinc-900 px-3.5 py-2.5 pr-10 text-xs text-white placeholder:text-zinc-500 focus:border-emerald-400 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowKey((prev) => !prev)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
-                    aria-label={showKey ? 'Nascondi chiave' : 'Mostra chiave'}
-                  >
-                    {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleVerifyKey()}
-                  disabled={testingKey || !settings.geminiApiKey.trim()}
-                  className="flex shrink-0 items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2.5 text-xs font-semibold text-white transition hover:bg-white/20 disabled:opacity-40"
-                >
-                  {testingKey ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Verifica'}
-                </button>
-              </div>
-              {testResult ? (
-                <div
-                  className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-[11px] ${
-                    testResult.ok
-                      ? 'bg-emerald-500/15 text-emerald-300'
-                      : 'bg-rose-500/15 text-rose-300'
-                  }`}
-                >
-                  {testResult.ok ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : null}
-                  <span>{testResult.message}</span>
-                </div>
-              ) : null}
-            </div>
-
-            {/* Model Selector */}
-            <div className="space-y-1.5">
-              <label className="text-[11px] font-semibold text-zinc-300" htmlFor="gemini-model">
-                Modello Vision
-              </label>
-              <select
-                id="gemini-model"
-                value={settings.geminiModel}
-                onChange={(e) => onUpdate({ ...settings, geminiModel: e.target.value })}
-                className="w-full rounded-xl border border-white/15 bg-zinc-900 px-3 py-2.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
-              >
-                {models.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <ToggleRow
-              label="Analisi AI automatica allo scatto"
-              description="Avvia Gemini automaticamente dopo ogni foto (se disattivo, usi il pulsante manuale)."
-              checked={settings.autoRunAiOnCapture}
-              onChange={(v) => onUpdate({ ...settings, autoRunAiOnCapture: v })}
-            />
-          </section>
-
-          {/* Viewfinder & Coach Preferences */}
-          <section className="divide-y divide-white/5 border-t border-white/10 pt-4">
-            <h3 className="pb-2 text-xs font-bold uppercase tracking-wider text-zinc-200">
-              Mirino & Coach Live
-            </h3>
-            <ToggleRow
-              label="Coach live in tempo reale"
-              description="Mostra voto e suggerimenti continui mentre inquadri."
-              checked={settings.liveCoachingEnabled}
-              onChange={(v) => onUpdate({ ...settings, liveCoachingEnabled: v })}
-            />
-            <ToggleRow
-              label="Griglia Regola dei Terzi"
-              description="Visualizza linee 3×3, punti di forza e marcatore soggetto."
-              checked={settings.showGrid}
-              onChange={(v) => onUpdate({ ...settings, showGrid: v })}
-            />
-            <ToggleRow
-              label="Livella orizzonte"
-              description="Usa giroscopio del telefono (o linee visive) per tenere dritta la foto."
-              checked={settings.showLevel}
-              onChange={(v) => onUpdate({ ...settings, showLevel: v })}
-            />
-            <ToggleRow
-              label="Feedback aptico (vibrazione)"
-              description="Leggera vibrazione quando l’inquadratura raggiunge il punto ottimale."
-              checked={settings.hapticFeedback}
-              onChange={(v) => onUpdate({ ...settings, hapticFeedback: v })}
-            />
-          </section>
-
-          {/* PWA Install Tip */}
-          <section className="rounded-2xl border border-white/10 bg-zinc-900/70 p-3.5">
-            <div className="flex items-center gap-2 text-xs font-bold text-white">
-              <Smartphone className="h-4 w-4 text-emerald-400" />
-              Installa come App sul telefono
-            </div>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-400">
-              <strong className="text-zinc-200">iPhone (Safari):</strong> tocca Condividi →{' '}
-              <em>Aggiungi alla schermata Home</em>.
-              <br />
-              <strong className="text-zinc-200">Android (Chrome):</strong> apri il menu ⋮ →{' '}
-              <em>Installa app</em> o <em>Aggiungi a schermata Home</em>.
-            </p>
-          </section>
-        </div>
+        <button type="button" onClick={() => void check()} disabled={checking || !settings.geminiApiKey.trim()} className="flex h-12 items-center rounded-lg border border-line px-4 font-semibold disabled:opacity-40">
+          {checking ? <Loader2 className="h-5 w-5 animate-spin" /> : 'Verifica'}
+        </button>
       </div>
+      {answer ? <p className={`mt-2 text-sm ${answer.ok ? 'text-good' : 'text-flaw'}`} role="status">{answer.text}</p> : null}
+      <label htmlFor="gemini-model" className="mt-4 block text-sm font-medium">Modello</label>
+      <select id="gemini-model" value={settings.geminiModel} onChange={(event) => onUpdate({ ...settings, geminiModel: event.target.value })} className="mt-1.5 h-12 w-full rounded-lg border border-line bg-raised px-3">
+        {options.map((model) => <option key={model}>{model}</option>)}
+      </select>
+      <div className="mt-2">{toggle}</div>
+    </section>
+  );
+}
+
+const MODEL_NAMES = { judge: 'Giudice', scene: 'Scena', faces: 'Volti', depth: 'Distanze' } as const;
+
+/** Tempi reali su questo telefono: servono a capire se il mirino tiene il passo. */
+function EngineSection({ compatibility }: { compatibility: ReactNode }) {
+  const engine = useEngine();
+  const [data, setData] = useState<Diagnostics | null>(null);
+  useEffect(() => {
+    if (engine.phase !== 'ready') return;
+    const read = () => void engineClient.call('diagnostics').then(setData, () => undefined);
+    read();
+    const timer = setInterval(read, 1500);
+    return () => clearInterval(timer);
+  }, [engine.phase]);
+
+  return (
+    <section>
+      <h3 className="text-lg font-semibold">Motore</h3>
+      {engine.phase === 'ready' && data ? (
+        <dl className="mt-2 space-y-1 text-sm">
+          <Fact label="Calcolo">
+            {data.device.backend === 'webgpu' ? `GPU ${data.device.name}, ${data.device.half ? '16' : '32'} bit` : 'Processore'}
+          </Fact>
+          {engine.fallback ? <Fact label="Nota">La GPU ha sbagliato una prova di calcolo: uso {engine.fallback === 'cpu' ? 'il processore' : 'la precisione piena'}.</Fact> : null}
+          {(Object.keys(MODEL_NAMES) as (keyof typeof MODEL_NAMES)[]).map((key) => {
+            const timing = data.timings[key];
+            return <Fact key={key} label={MODEL_NAMES[key]}>{timing ? `${Math.round(timing.average)} ms in media, ${timing.runs} volte` : 'non ancora usato'}</Fact>;
+          })}
+          <Fact label="Dal vivo">lato {data.liveSide} px, {data.cycle} letture</Fact>
+        </dl>
+      ) : (
+        <div className="mt-3"><EngineCard /></div>
+      )}
+      <div className="mt-1">{compatibility}</div>
+    </section>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[6rem_1fr] gap-3">
+      <dt className="text-soft">{label}</dt>
+      <dd>{children}</dd>
     </div>
   );
-};
+}

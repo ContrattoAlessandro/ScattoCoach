@@ -1,63 +1,206 @@
 @import "tailwindcss";
 
+/*
+ * Intorno a una fotografia i colori ingannano l'occhio: le superfici sono grigi neutri e ogni
+ * colore ha un solo significato. Giallo = la matita del coach, verde = va bene o migliora,
+ * arancio = difetto tecnico.
+ */
+@theme {
+  --color-ink: #000000;
+  --color-panel: #171717;
+  --color-raised: #252525;
+  --color-line: #404040;
+  --color-paper: #f5f5f5;
+  --color-soft: #b8b8b8;
+  --color-pencil: #ffd33d;
+  --color-good: #3ddc97;
+  --color-flaw: #ff8261;
+
+  --font-sans: system-ui, Roboto, "Segoe UI", sans-serif;
+  /* Cifre strette come quelle incise sugli obiettivi. */
+  --font-dial: "Roboto Condensed", "sans-serif-condensed", "Arial Narrow", "Avenir Next Condensed", system-ui, sans-serif;
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
     margin: 0;
-    padding: 0;
-    background-color: #09090b;
-    color: #fafafa;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Inter, sans-serif;
+    background-color: var(--color-ink);
+    color: var(--color-paper);
+    font-family: var(--font-sans);
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior: none;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: default;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-pencil);
+    outline-offset: 2px;
   }
 }
 
 .safe-pt {
-  padding-top: max(env(safe-area-inset-top, 0px), 12px);
+  padding-top: max(env(safe-area-inset-top, 0px), 8px);
 }
 
 .safe-pb {
-  padding-bottom: max(env(safe-area-inset-bottom, 0px), 16px);
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 12px);
 }
 
-.glass-panel {
-  background: rgba(18, 18, 22, 0.72);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+/* Altezza massima della foto: in verticale lascia vedere il voto, sdraiata riempie la sua colonna. */
+.stage {
+  --stage-height: 62dvh;
 }
 
-.glass-pill {
-  background: rgba(9, 9, 11, 0.68);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+.stage-low {
+  --stage-height: 46dvh;
 }
 
-@keyframes pulse-ring {
-  0% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+@media (orientation: landscape) {
+  .stage,
+  .stage-low {
+    --stage-height: calc(100dvh - 11.5rem);
   }
-  70% {
-    box-shadow: 0 0 0 14px rgba(16, 185, 129, 0);
+}
+
+.dial {
+  font-family: var(--font-dial);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mirino: 3:4 quando si tiene in verticale, 4:3 in orizzontale, sempre intero sullo schermo. */
+.viewfinder-stage {
+  container-type: size;
+  display: grid;
+  place-items: center;
+}
+
+.viewfinder {
+  container-type: size;
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 3 / 4;
+  width: min(100cqw, 75cqh);
+}
+
+@media (orientation: landscape) {
+  .viewfinder {
+    aspect-ratio: 4 / 3;
+    width: min(100cqw, 133.333cqh);
   }
-  100% {
-    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+}
+
+/* Tutto cio' che si legge sopra l'immagine resta dritto anche con il telefono girato. */
+.viewfinder-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.viewfinder-hud[data-quarter="90"],
+.viewfinder-hud[data-quarter="-90"] {
+  inset: auto;
+  top: 50%;
+  left: 50%;
+  width: 100cqh;
+  height: 100cqw;
+}
+
+.viewfinder-hud[data-quarter="90"] {
+  transform: translate(-50%, -50%) rotate(-90deg);
+}
+
+.viewfinder-hud[data-quarter="-90"] {
+  transform: translate(-50%, -50%) rotate(90deg);
+}
+
+.viewfinder-hud[data-quarter="180"] {
+  transform: rotate(180deg);
+}
+
+/* Il segno di matita si disegna una volta quando compare un consiglio: dice dove guardare. */
+@keyframes draw-mark {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.pencil-mark {
+  fill: none;
+  stroke: var(--color-pencil);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  animation: draw-mark 0.55s ease-out both;
+}
+
+@keyframes ready-ring {
+  50% {
+    box-shadow: 0 0 0 7px rgb(61 220 151 / 0.28);
   }
 }
 
 .shutter-ready {
-  animation: pulse-ring 1.8s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+  animation: ready-ring 1.6s ease-in-out infinite;
 }
 
-/* Hide scrollbars on horizontal mode strip */
-.no-scrollbar::-webkit-scrollbar {
-  display: none;
+@media (prefers-reduced-motion: reduce) {
+  .pencil-mark,
+  .shutter-ready {
+    animation: none;
+  }
+
+  * {
+    transition-duration: 0.01ms !important;
+  }
 }
-.no-scrollbar {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+
+input[type="range"] {
+  accent-color: var(--color-paper);
+}
+
+.technique-sketch {
+  overflow: visible;
+}
+
+.technique-sketch * {
+  fill: none;
+  stroke: var(--color-paper);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.technique-sketch .do,
+.technique-sketch .do * {
+  stroke: var(--color-pencil);
+  stroke-width: 2.4;
+}
+
+.technique-sketch .was,
+.technique-sketch .was * {
+  stroke: #8c8c8c;
+  stroke-dasharray: 3 3.5;
+}
+
+.technique-sketch .solid,
+.technique-sketch .solid * {
+  fill: var(--color-ink);
+}
+
+.technique-sketch .shade {
+  fill: #6b6b6b;
+  stroke: none;
 }

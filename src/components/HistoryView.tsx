@@ -1,194 +1,125 @@
-import React, { useState } from 'react';
-import {
-  ArrowLeft,
-  GitCompareArrows,
-  Sparkles,
-  Trash2,
-} from 'lucide-react';
-import { PHOTO_MODES, type AnalyzedShot } from '../types/analysis';
-import { getScoreColorClasses } from './ScoreRing';
+import { ArrowLeft, ImagePlus } from 'lucide-react';
+import { useState } from 'react';
+import { useObjectUrl } from '../hooks/useObjectUrl';
+import type { Shot } from '../types/shot';
+import { points } from './format';
 
 interface HistoryViewProps {
-  shots: AnalyzedShot[];
-  onClose: () => void;
-  onSelectShot: (shot: AnalyzedShot) => void;
-  onDeleteShot: (id: string) => void;
-  onCompareShots: (beforeShot: AnalyzedShot, afterShot: AnalyzedShot) => void;
+  shots: Shot[];
+  onBack: () => void;
+  onOpen: (shot: Shot) => void;
+  onDelete: (ids: string[]) => void;
+  onCompare: (before: Shot, after: Shot) => void;
+  onPickFile: (file: File) => void;
 }
 
-export const HistoryView: React.FC<HistoryViewProps> = ({
-  shots,
-  onClose,
-  onSelectShot,
-  onDeleteShot,
-  onCompareShots,
-}) => {
-  const [compareMode, setCompareMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+const dayAndHour = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
-  const toggleSelect = (id: string) => {
-    setSelectedIds((prev) => {
-      if (prev.includes(id)) return prev.filter((item) => item !== id);
-      if (prev.length >= 2) return [prev[1], id];
-      return [...prev, id];
-    });
+/** Foglio di provini: tutte le prove una accanto all'altra, la migliore cerchiata a matita. */
+export function HistoryView({ shots, onBack, onOpen, onDelete, onCompare, onPickFile }: HistoryViewProps) {
+  const [selected, setSelected] = useState<string[] | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const best = shots.reduce<Shot | null>((top, shot) => (shot.review && shot.review.score > (top?.review?.score ?? 0) ? shot : top), null);
+
+  const toggle = (id: string) => {
+    setConfirming(false);
+    setSelected((now) => (now?.includes(id) ? now.filter((other) => other !== id) : [...(now ?? []), id]));
   };
-
-  const handleConfirmCompare = () => {
-    if (selectedIds.length !== 2) return;
-    const first = shots.find((s) => s.id === selectedIds[0]);
-    const second = shots.find((s) => s.id === selectedIds[1]);
-    if (!first || !second) return;
-    // Order chronologically (older = Prima, newer = Dopo)
-    const [before, after] =
-      first.createdAt <= second.createdAt ? [first, second] : [second, first];
-    onCompareShots(before, after);
+  const stop = () => {
+    setSelected(null);
+    setConfirming(false);
   };
-
-  const formatTime = (ts: number) =>
-    new Intl.DateTimeFormat('it-IT', {
-      day: '2-digit',
-      month: 'short',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(ts));
+  const compare = () => {
+    const pair = shots.filter((shot) => selected?.includes(shot.id)).sort((a, b) => a.createdAt - b.createdAt);
+    if (pair.length === 2) onCompare(pair[0], pair[1]);
+  };
 
   return (
-    <div className="flex min-h-[100dvh] flex-col bg-zinc-950 text-zinc-50">
-      <header className="sticky top-0 z-20 flex items-center justify-between border-b border-white/10 bg-zinc-950/90 px-4 py-3 backdrop-blur-lg safe-pt">
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white/15"
-        >
-          <ArrowLeft className="h-4 w-4" />
+    <div className="flex min-h-[100dvh] flex-col bg-ink">
+      <header className="sticky top-0 z-10 flex items-center justify-between bg-ink px-2 pb-1.5 safe-pt">
+        <button type="button" onClick={onBack} className="flex items-center gap-2 rounded-lg px-3 py-2.5 font-medium">
+          <ArrowLeft className="h-5 w-5" />
           Indietro
         </button>
-
-        <h1 className="text-sm font-bold text-white">Storico scatti ({shots.length})</h1>
-
-        {shots.length >= 2 ? (
-          <button
-            type="button"
-            onClick={() => {
-              setCompareMode((prev) => !prev);
-              setSelectedIds([]);
-            }}
-            className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-              compareMode
-                ? 'bg-emerald-500 text-zinc-950'
-                : 'bg-white/10 text-zinc-200 hover:bg-white/15'
-            }`}
-          >
-            <GitCompareArrows className="h-3.5 w-3.5" />
-            {compareMode ? 'Annulla' : 'Confronta'}
+        {shots.length ? (
+          <button type="button" onClick={() => (selected ? stop() : setSelected([]))} className="rounded-lg px-3 py-2.5 font-medium">
+            {selected ? 'Annulla' : 'Seleziona'}
           </button>
-        ) : (
-          <div className="w-16" />
-        )}
+        ) : null}
       </header>
 
-      <main className="mx-auto w-full max-w-2xl flex-1 px-4 pb-24 pt-4">
-        {compareMode ? (
-          <div className="mb-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-100">
-            Seleziona <strong>2 foto</strong> da confrontare fianco a fianco ({selectedIds.length}
-            /2 selezionate).
-          </div>
-        ) : null}
-
-        {shots.length === 0 ? (
-          <div className="mt-16 text-center">
-            <p className="text-sm font-semibold text-zinc-200">Nessuno scatto salvato</p>
-            <p className="mt-1 text-xs text-zinc-400">
-              Scatta una foto o caricane una dalla galleria per vedere voto, consigli e progressi.
-            </p>
-          </div>
+      <main className="mx-auto w-full max-w-4xl flex-1 px-3 pb-28">
+        <h1 className="px-1 pb-4 pt-2 text-2xl font-semibold">Provini</h1>
+        {shots.length ? (
+          <ul className="grid grid-cols-3 gap-x-2 gap-y-4 sm:grid-cols-4 lg:grid-cols-5">
+            {shots.map((shot) => (
+              <Frame
+                key={shot.id} shot={shot} best={shot === best && shots.length > 2} selected={selected?.includes(shot.id) ?? null}
+                onPress={() => (selected ? toggle(shot.id) : onOpen(shot))}
+              />
+            ))}
+          </ul>
         ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            {shots.map((shot) => {
-              const colors = getScoreColorClasses(shot.finalScore);
-              const isSelected = selectedIds.includes(shot.id);
-              const modeLabel = PHOTO_MODES.find((m) => m.id === shot.mode)?.label ?? 'Auto';
-
-              return (
-                <div
-                  key={shot.id}
-                  onClick={() => (compareMode ? toggleSelect(shot.id) : onSelectShot(shot))}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      if (compareMode) toggleSelect(shot.id);
-                      else onSelectShot(shot);
-                    }
-                  }}
-                  className={`group relative overflow-hidden rounded-2xl border bg-zinc-900 transition active:scale-[0.98] ${
-                    isSelected
-                      ? 'border-emerald-400 ring-2 ring-emerald-400/50'
-                      : 'border-white/10 hover:border-white/25'
-                  }`}
-                >
-                  <div className="aspect-[3/4] w-full overflow-hidden bg-black">
-                    <img
-                      src={shot.thumbnailDataUrl}
-                      alt="Miniatura scatto"
-                      className="h-full w-full object-cover"
-                    />
-                  </div>
-
-                  {/* Score Badge */}
-                  <div
-                    className={`absolute left-2 top-2 flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-extrabold backdrop-blur-md ${colors.bg} ${colors.text} ${colors.border}`}
-                  >
-                    {shot.finalScore.toFixed(1)}
-                    {shot.aiAnalysis ? <Sparkles className="h-3 w-3" /> : null}
-                  </div>
-
-                  {/* Delete Button (hidden during compare selection) */}
-                  {!compareMode ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteShot(shot.id);
-                      }}
-                      className="absolute right-2 top-2 rounded-full bg-black/60 p-1.5 text-zinc-300 backdrop-blur-md transition hover:bg-rose-500/80 hover:text-white"
-                      aria-label="Elimina scatto"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  ) : null}
-
-                  {/* Footer metadata */}
-                  <div className="p-2.5">
-                    <div className="truncate text-xs font-semibold text-white">
-                      {shot.aiAnalysis?.verdict ?? shot.localAnalysis.verdict}
-                    </div>
-                    <div className="mt-0.5 flex items-center justify-between text-[10px] text-zinc-400">
-                      <span>{modeLabel}</span>
-                      <span>{formatTime(shot.createdAt)}</span>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+          <div className="px-1">
+            <p className="max-w-[46ch] text-soft">Qui trovi tutti gli scatti con il loro voto. Fotografa qualcosa, oppure parti da una foto che hai già.</p>
+            <label className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-lg bg-paper px-4 py-3 font-semibold text-ink">
+              <ImagePlus className="h-5 w-5" />
+              Scegli una foto
+              <input type="file" accept="image/*" className="sr-only" onChange={(event) => event.target.files?.[0] && onPickFile(event.target.files[0])} />
+            </label>
           </div>
         )}
       </main>
 
-      {compareMode && selectedIds.length === 2 ? (
-        <footer className="fixed inset-x-0 bottom-0 z-30 border-t border-white/10 bg-zinc-950/90 px-4 pt-3 backdrop-blur-lg safe-pb">
-          <button
-            type="button"
-            onClick={handleConfirmCompare}
-            className="mx-auto flex w-full max-w-md items-center justify-center gap-2 rounded-2xl bg-emerald-500 px-4 py-3.5 text-sm font-bold text-zinc-950 transition hover:bg-emerald-400"
-          >
-            <GitCompareArrows className="h-4.5 w-4.5" />
-            Confronta Prima / Dopo
-          </button>
+      {selected ? (
+        <footer className="fixed inset-x-0 bottom-0 border-t border-line bg-panel px-5 pt-3 safe-pb">
+          <div className="mx-auto grid max-w-2xl grid-cols-2 gap-3">
+            <button
+              type="button" disabled={selected.length === 0}
+              onClick={() => {
+                if (!confirming) return setConfirming(true);
+                onDelete(selected);
+                stop();
+              }}
+              className={`rounded-lg px-4 py-3.5 font-semibold disabled:opacity-40 ${confirming ? 'bg-flaw text-ink' : 'border border-line'}`}
+            >
+              {confirming ? `Elimina ${selected.length === 1 ? 'la foto' : `${selected.length} foto`} per sempre` : 'Elimina'}
+            </button>
+            <button type="button" disabled={selected.length !== 2} onClick={compare} className="rounded-lg bg-paper px-4 py-3.5 font-semibold text-ink disabled:opacity-40">
+              {selected.length === 2 ? 'Confronta' : 'Scegline due per confrontarle'}
+            </button>
+          </div>
         </footer>
       ) : null}
     </div>
   );
-};
+}
+
+function Frame({ shot, best, selected, onPress }: { shot: Shot; best: boolean; selected: boolean | null; onPress: () => void }) {
+  const url = useObjectUrl(shot.thumbnail);
+  const when = dayAndHour.format(shot.createdAt);
+  return (
+    <li>
+      <button
+        type="button" onClick={onPress} aria-pressed={selected ?? undefined}
+        aria-label={`${shot.edit ? 'Copia corretta' : 'Foto'} del ${when}${shot.review ? `, voto ${points(shot.review.score)}` : ''}${best ? ', la migliore' : ''}`}
+        className="block w-full text-left"
+      >
+        <span className={`block aspect-[3/4] overflow-hidden bg-raised ${selected ? 'outline-3 outline-paper' : ''} ${selected === false ? 'opacity-60' : ''}`}>
+          {url ? <img src={url} alt="" loading="lazy" className="h-full w-full object-cover" /> : null}
+        </span>
+        <span className="mt-1.5 flex items-center gap-2 px-0.5">
+          <span className="dial relative text-xl font-bold leading-none">
+            {shot.review ? points(shot.review.score) : '–'}
+            {best ? (
+              <svg viewBox="0 0 60 40" className="absolute -inset-x-2 -inset-y-2 h-[calc(100%+1rem)] w-[calc(100%+1rem)] overflow-visible" preserveAspectRatio="none" aria-hidden>
+                <path className="pencil-mark" pathLength={1} strokeWidth={2.4} vectorEffect="non-scaling-stroke" d="M36 3 C14 0 2 10 3 21 C4 34 20 39 35 37 C52 35 59 24 55 13 C51 3 33 1 19 6" />
+              </svg>
+            ) : null}
+          </span>
+          <span className="min-w-0 truncate text-xs text-soft">{shot.edit ? 'corretta' : when}</span>
+        </span>
+      </button>
+    </li>
+  );
+}

@@ -12,6 +12,8 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: basePath,
+    // Il motore AI vive in un worker che carica a richiesta una delle tre versioni di onnxruntime.
+    worker: { format: 'es' as const },
     plugins: [
       react(),
       tailwindcss(),
@@ -23,9 +25,9 @@ export default defineConfig(({ mode }) => {
           name: 'ScattoCoach — Assistente Fotografico AI',
           short_name: 'ScattoCoach',
           description:
-            'Valuta in tempo reale le tue foto con la fotocamera, ricevi un voto e consigli pratici su come migliorare ogni scatto.',
-          theme_color: '#09090b',
-          background_color: '#09090b',
+            'Un voto alla bellezza della foto mentre inquadri, tecniche di luce e profondità per rifarla meglio, correzioni con anteprima.',
+          theme_color: '#000000',
+          background_color: '#000000',
           display: 'standalone',
           orientation: 'portrait',
           lang: 'it',
@@ -51,6 +53,8 @@ export default defineConfig(({ mode }) => {
           ],
         },
         workbox: {
+          // Modelli (.onnx, .bin) e motore (.wasm) restano fuori: li scarica l'app, con avviso e
+          // avanzamento, e li conserva in una cache sua (vedi src/ai/modelStore.ts).
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           navigateFallback: `${basePath}index.html`,
         },

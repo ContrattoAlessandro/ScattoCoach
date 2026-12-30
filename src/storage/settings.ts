@@ -1,39 +1,31 @@
-import type { AppSettings } from '../types/analysis';
-import { DEFAULT_GEMINI_MODELS } from '../services/geminiAnalyzer';
+import { DEFAULT_GEMINI_MODELS, RETIRED_GEMINI_MODELS } from '../services/geminiAnalyzer';
+import type { AppSettings } from '../types/settings';
 
-const SETTINGS_STORAGE_KEY = 'scattocoach_settings_v1';
+const KEY = 'scattocoach_settings_v1';
 
 export function getDefaultSettings(): AppSettings {
-  const envKey =
-    typeof import.meta !== 'undefined' && import.meta.env?.VITE_GEMINI_API_KEY
-      ? String(import.meta.env.VITE_GEMINI_API_KEY)
-      : '';
-
   return {
-    geminiApiKey: envKey,
+    // Comoda in locale; in una versione pubblicata la chiave sarebbe leggibile da chiunque (vedi README).
+    geminiApiKey: String(import.meta.env.VITE_GEMINI_API_KEY ?? ''),
     geminiModel: DEFAULT_GEMINI_MODELS[0],
     autoRunAiOnCapture: false,
     showGrid: true,
     showLevel: true,
     liveCoachingEnabled: true,
+    showGhost: true,
     hapticFeedback: true,
+    compatibility: false,
   };
 }
 
 export function loadSettings(): AppSettings {
   const defaults = getDefaultSettings();
   try {
-    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return {
-      ...defaults,
-      ...parsed,
-      geminiApiKey:
-        typeof parsed.geminiApiKey === 'string' && parsed.geminiApiKey.trim().length > 0
-          ? parsed.geminiApiKey
-          : defaults.geminiApiKey,
-    };
+    const stored = JSON.parse(window.localStorage.getItem(KEY) ?? '{}') as Partial<AppSettings>;
+    const settings = { ...defaults, ...stored };
+    if (!settings.geminiApiKey?.trim()) settings.geminiApiKey = defaults.geminiApiKey;
+    if (!settings.geminiModel || RETIRED_GEMINI_MODELS.includes(settings.geminiModel)) settings.geminiModel = defaults.geminiModel;
+    return settings;
   } catch {
     return defaults;
   }
@@ -41,8 +33,8 @@ export function loadSettings(): AppSettings {
 
 export function saveSettings(settings: AppSettings): void {
   try {
-    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    window.localStorage.setItem(KEY, JSON.stringify(settings));
   } catch {
-    // Ignore storage quota errors in restricted private modes
+    // navigazione privata: le preferenze valgono solo per questa sessione
   }
 }

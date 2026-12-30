@@ -1,90 +1,96 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { attitudeFrom, blendAttitude, screenQuarter, type Attitude } from '../camera/gravity';
 
-interface DeviceOrientationEventWithPermission {
+type SensorAccess = 'checking' | 'needs-tap' | 'granted' | 'denied' | 'missing';
+
+interface PermissionGate {
   requestPermission?: () => Promise<'granted' | 'denied'>;
 }
 
+const gate = () => (window as { DeviceOrientationEvent?: PermissionGate }).DeviceOrientationEvent;
+
+/**
+ * Assetto del telefono dalla gravita'. Il permesso, dove serve, va chiesto con un tocco e una volta
+ * sola; se gli eventi arrivano comunque non si chiede nulla.
+ */
 export function useDeviceLevel(enabled: boolean) {
-  const [tiltDegrees, setTiltDegrees] = useState<number | null>(null);
-  const [needsPermission, setNeedsPermission] = useState(false);
-  const [permissionGranted, setPermissionGranted] = useState(false);
+  const [access, setAccess] = useState<SensorAccess>('checking');
+  const [attitude, setAttitude] = useState<Attitude | null>(null);
+  /** Valori piu' recenti per il ciclo dal vivo, senza ridisegnare. */
+  const latest = useRef<{ attitude: Attitude | null; spin: number | null }>({ attitude: null, spin: null });
 
   useEffect(() => {
-    if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
+    if (!enabled) return;
+    if (!gate()) {
+      setAccess('missing');
       return;
     }
-
-    const ctor = window.DeviceOrientationEvent as unknown as DeviceOrientationEventWithPermission;
-    if (typeof ctor.requestPermission === 'function') {
-      setNeedsPermission(true);
-    } else {
-      setPermissionGranted(true);
-    }
-  }, []);
-
-  const requestPermission = useCallback(async (): Promise<boolean> => {
-    if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
-      return false;
-    }
-    const ctor = window.DeviceOrientationEvent as unknown as DeviceOrientationEventWithPermission;
-    if (typeof ctor.requestPermission !== 'function') {
-      setPermissionGranted(true);
-      setNeedsPermission(false);
-      return true;
-    }
-
-    try {
-      const result = await ctor.requestPermission();
-      const granted = result === 'granted';
-      setPermissionGranted(granted);
-      setNeedsPermission(!granted);
-      return granted;
-    } catch {
-      return false;
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!enabled || !permissionGranted) {
-      setTiltDegrees(null);
-      return;
-    }
-
-    const handleOrientation = (event: DeviceOrientationEvent) => {
-      if (event.beta === null || event.gamma === null) return;
-
-      // Ignore flat-on-table top-down shooting (e.g. food flat-lay) so level doesn't confuse roll
-      if (Math.abs(event.beta) < 22 || Math.abs(event.beta) > 158) {
-        setTiltDegrees(null);
-        return;
+    let shown: Attitude | null = null;
+    let lastDraw = 0;
+    const onOrientation = ({ beta, gamma }: DeviceOrientationEvent) => {
+      if (beta === null || gamma === null) return;
+      const known = latest.current.attitude;
+      const raw = attitudeFrom(beta, gamma, known?.quarter ?? 0);
+      const next = blendAttitude(known, raw, 0.35);
+      latest.current.attitude = next;
+      setAccess('granted');
+      // Il mirino si ridisegna solo per cambi visibili, al massimo 20 volte al secondo.
+      const now = performance.now();
+      const visible = !shown || shown.quarter !== next.quarter || shown.overhead !== next.overhead || Math.abs(shown.roll - next.roll) > 0.2 || Math.abs(shown.pitch - next.pitch) > 1.5;
+      if (visible && now - lastDraw > 50) {
+        lastDraw = now;
+        shown = next;
+        setAttitude(next);
       }
-
-      const screenAngle = window.screen?.orientation?.angle ?? 0;
-      let roll = event.gamma;
-
-      if (screenAngle === 90) {
-        roll = event.beta;
-      } else if (screenAngle === 270 || screenAngle === -90) {
-        roll = -event.beta;
-      }
-
-      // Normalize extreme wrap-around
-      if (roll > 45) roll = 45;
-      if (roll < -45) roll = -45;
-
-      setTiltDegrees((prev) => (prev === null ? roll : prev * 0.72 + roll * 0.28));
     };
-
-    window.addEventListener('deviceorientation', handleOrientation, true);
+    const onMotion = ({ rotationRate: rate }: DeviceMotionEvent) => {
+      if (rate?.alpha == null || rate.beta == null || rate.gamma == null) return;
+      const spin = Math.hypot(rate.alpha, rate.beta, rate.gamma);
+      latest.current.spin = latest.current.spin === null ? spin : latest.current.spin * 0.7 + spin * 0.3;
+    };
+    window.addEventListener('deviceorientation', onOrientation);
+    window.addEventListener('devicemotion', onMotion);
+    // Nessun evento entro poco: o serve il permesso, o il dispositivo non ha sensori.
+    const timer = setTimeout(() => {
+      setAccess((now) => (now !== 'checking' ? now : gate()?.requestPermission ? 'needs-tap' : 'missing'));
+    }, 900);
     return () => {
-      window.removeEventListener('deviceorientation', handleOrientation, true);
+      clearTimeout(timer);
+      window.removeEventListener('deviceorientation', onOrientation);
+      window.removeEventListener('devicemotion', onMotion);
+      latest.current = { attitude: null, spin: null };
+      setAttitude(null);
     };
-  }, [enabled, permissionGranted]);
+  }, [enabled]);
 
-  return {
-    tiltDegrees,
-    needsPermission,
-    permissionGranted,
-    requestPermission,
-  };
+  /** Da chiamare dentro un tocco dell'utente. */
+  const requestAccess = useCallback(async () => {
+    const ask = gate()?.requestPermission;
+    if (!ask) return;
+    try {
+      // Va chiamato come metodo del costruttore, altrimenti il browser lo rifiuta.
+      const answers = await Promise.all([
+        gate()!.requestPermission!(),
+        (window as { DeviceMotionEvent?: PermissionGate }).DeviceMotionEvent?.requestPermission?.() ?? 'granted',
+      ]);
+      setAccess(answers[0] === 'granted' ? 'granted' : 'denied');
+    } catch {
+      setAccess('denied');
+    }
+  }, []);
+
+  return { access, attitude, latest, requestAccess };
+}
+
+/** Quarto di giro della scena rispetto allo schermo, che il browser puo' aver gia' ruotato. */
+export function useScreenQuarter(attitude: Attitude | null): Attitude['quarter'] {
+  const [angle, setAngle] = useState(() => window.screen.orientation?.angle ?? 0);
+  useEffect(() => {
+    const orientation = window.screen.orientation;
+    if (!orientation) return;
+    const onChange = () => setAngle(orientation.angle);
+    orientation.addEventListener('change', onChange);
+    return () => orientation.removeEventListener('change', onChange);
+  }, []);
+  return screenQuarter(attitude?.quarter ?? 0, attitude ? angle : 0);
 }
